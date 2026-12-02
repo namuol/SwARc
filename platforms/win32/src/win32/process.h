@@ -55,6 +55,13 @@ struct GameConfig : recomp::GameConfig {
   };
   Fullscreen fullscreen = Fullscreen::Desktop;
 
+  // Whether the player may resize a game's windowed host window and take
+  // it fullscreen (the title bar's button on macOS). The game is not told:
+  // its client area keeps its size and the frame is shown fitted into the
+  // host window, as in fullscreen. For games that offer no fullscreen mode
+  // of their own, or one that changes the display mode.
+  bool player_resizable = false;
+
   // Whether presenting a GDI-drawn window waits for the display's refresh.
   // For games that pace their frames by time and present as soon as a frame
   // is ready (with a minimum frame time patched out): vsync then sets the

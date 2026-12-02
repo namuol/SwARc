@@ -1764,6 +1764,7 @@ void CreateHostWindow(Window& win) {
   ClientSize(win, &cw, &ch);
   win.sdl = SDL_CreateWindow(win32::AnsiToUtf8(win.title).c_str(), ToPoints(nullptr, cw), ToPoints(nullptr, ch),
                              SDL_WINDOW_HIDDEN | SDL_WINDOW_HIGH_PIXEL_DENSITY |
+                                 (Game().player_resizable ? SDL_WINDOW_RESIZABLE : 0) |
                                  gfx::ChosenWindowFlags());
   if (!win.sdl) FatalF("SDL_CreateWindow: %s", SDL_GetError());
 }

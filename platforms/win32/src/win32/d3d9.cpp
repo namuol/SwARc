@@ -10,7 +10,9 @@
 // x87 to single precision with all exceptions masked (as D3D7 does; see
 // d3d7.cpp). We do the same to the guest FPU and log it.
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -19,6 +21,7 @@
 #include <vector>
 
 #include <SDL3/SDL_timer.h>
+#include <SDL3/SDL_video.h>
 
 #include "runtime/display.h"
 #include "runtime/gfx/present.h"
@@ -789,12 +792,23 @@ void DrawCursor(Device& d) {
   ClientAreaSize(d.hwnd, &cw, &ch);
   const int bw = int(d.pp.BackBufferWidth), bh = int(d.pp.BackBufferHeight);
   if (cw <= 0 || ch <= 0) return;
-  const int x = int(int64_t(cx) * bw / cw) - int(d.cursor_hot_x);
-  const int y = int(int64_t(cy) * bh / ch) - int(d.cursor_hot_y);
-  const int w = int(d.cursor_w), h = int(d.cursor_h);
+  // The cursor's size on the host screen is its size in points, as Windows
+  // enlarges a program that is unaware of the display's scale (a back
+  // buffer as large as a high-density display's pixels shows it at half
+  // that size or less), never less than the game drew it at: back-buffer
+  // pixels per point of the frame as it is shown (fitted into the host
+  // window).
+  float k = 1;
+  int ww = 0, wh = 0;
+  if (SDL_Window* win = SdlWindowFor(d.hwnd); win && SDL_GetWindowSize(win, &ww, &wh) && ww > 0 && wh > 0)
+    k = std::max(1.0f, std::min(float(bw) / float(ww), float(bh) / float(wh)));
+  const int w = int(std::lround(float(d.cursor_w) * k)), h = int(std::lround(float(d.cursor_h) * k));
+  const int x = int(int64_t(cx) * bw / cw) - int(std::lround(float(d.cursor_hot_x) * k));
+  const int y = int(int64_t(cy) * bh / ch) - int(std::lround(float(d.cursor_hot_y) * k));
   gfx::ColorTarget back[4] = {};
   d.gfx->SetRenderTargets(back, 0);
-  d.gfx->BlitBlend(d.cursor_px.data(), uint32_t(w * 4), {0, 0, w, h}, {x, y, x + w, y + h});
+  d.gfx->BlitBlend(d.cursor_px.data(), uint32_t(d.cursor_w * 4),
+                   {0, 0, int(d.cursor_w), int(d.cursor_h)}, {x, y, x + w, y + h});
   BindTargets(d);
 }
 
