@@ -82,13 +82,26 @@ namespace {
 }  // namespace
 
 void RunOnStack(void* stack, size_t size, void (*fn)()) {
+#if defined(__APPLE__) && TARGET_OS_TV && !TARGET_OS_SIMULATOR
+  // tvOS devices do not support the ucontext routines (swapcontext fails,
+  // so fn would never run): fn runs on the calling thread's own stack,
+  // which the executable must make big enough (ld -stack_size for the
+  // main thread).
+  (void)stack;
+  (void)size;
+  fn();
+#else
   getcontext(&g_stack_ctx);
   g_stack_ctx.uc_stack.ss_sp = stack;
   g_stack_ctx.uc_stack.ss_size = size;
   g_stack_ctx.uc_link = &g_caller_ctx;
   g_stack_fn = fn;
   makecontext(&g_stack_ctx, StackStart, 0);
-  swapcontext(&g_caller_ctx, &g_stack_ctx);
+  if (swapcontext(&g_caller_ctx, &g_stack_ctx) != 0) {
+    fprintf(stderr, "RunOnStack: swapcontext: %s\n", strerror(errno));
+    abort();
+  }
+#endif
 }
 
 struct Coroutine {
