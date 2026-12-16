@@ -74,7 +74,8 @@ void SleepUntilNs(uint64_t t);
 // ---- stacks
 // Runs fn() on [stack, stack + size) on the calling thread and returns
 // when it does (the process main thread must stay the UI thread, but the
-// guest needs a bigger stack than the OS gives it).
+// guest needs a bigger stack than the OS gives it). On tvOS devices,
+// which lack the ucontext routines, fn() runs on the caller's own stack.
 void RunOnStack(void* stack, size_t size, void (*fn)());
 
 // Coroutines (fibers): contexts of execution, each with a stack of its
