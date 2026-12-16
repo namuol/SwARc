@@ -3,11 +3,19 @@
 #include <algorithm>
 #include <cstring>
 
+// Without ffmpeg (RECOMP_HAVE_FFMPEG 0: hosts it is not built for, such as
+// tvOS), WAV and raw PCM still play; MP3 and other media files fail to
+// open with an error, as a missing file would.
+#ifndef RECOMP_HAVE_FFMPEG
+#define RECOMP_HAVE_FFMPEG 1
+#endif
+#if RECOMP_HAVE_FFMPEG
 extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
 #include <libavutil/channel_layout.h>
 }
+#endif
 
 namespace recomp::audio {
 
@@ -53,6 +61,7 @@ class WavSource : public Source {
   int64_t frames_ = 0, pos_ = 0;
 };
 
+#if RECOMP_HAVE_FFMPEG
 // ---- MP3 -------------------------------------------------------------------
 
 class Mp3Source : public Source {
@@ -172,6 +181,8 @@ class Mp3Source : public Source {
   std::vector<float> pending_;
   size_t pending_pos_ = 0;
 };
+
+#endif  // RECOMP_HAVE_FFMPEG
 
 }  // namespace
 
@@ -352,6 +363,8 @@ std::unique_ptr<Source> MakeRawSource(const uint8_t* data, size_t len, const Raw
   if (!DecodeRaw(data, len, f, &frames, err)) return nullptr;
   return std::make_unique<FloatSource>(std::move(frames), f.channels, f.rate);
 }
+
+#if RECOMP_HAVE_FFMPEG
 
 std::unique_ptr<Source> MakeMp3Source(Bytes data, std::string* err) {
   auto s = std::make_unique<Mp3Source>(std::move(data));
@@ -555,6 +568,22 @@ std::unique_ptr<Source> MakeMediaFileSource(const std::string& host_path, std::s
   if (!s->Init(err)) return nullptr;
   return s;
 }
+
+#else  // !RECOMP_HAVE_FFMPEG
+
+std::unique_ptr<Source> MakeMp3Source(Bytes, std::string* err) {
+  if (err) *err = "MP3 needs ffmpeg, which this build has not";
+  return nullptr;
+}
+
+bool ProbeMediaFile(const std::string&, MediaInfo*) { return false; }
+
+std::unique_ptr<Source> MakeMediaFileSource(const std::string& host_path, std::string* err) {
+  if (err) *err = host_path + ": media files need ffmpeg, which this build has not";
+  return nullptr;
+}
+
+#endif  // RECOMP_HAVE_FFMPEG
 
 std::unique_ptr<Source> MakeSource(Bytes data, std::string* err) {
   if (data->size() >= 12 && RiffSize(data->data()))

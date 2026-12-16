@@ -10,6 +10,18 @@
 
 #include "runtime/platform.h"
 
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#endif
+// The player's app menu (AddPlayerMenu) runs a script with posix_spawn,
+// which only macOS allows: on tvOS and the other Apple platforms there is
+// no app menu and no player script.
+#if defined(__APPLE__) && TARGET_OS_OSX
+#define RECOMP_PLAYER_MENU 1
+#else
+#define RECOMP_PLAYER_MENU 0
+#endif
+
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -327,7 +339,7 @@ int PrimaryDisplayTopInset() {
 #endif
 }
 
-#if defined(__APPLE__)
+#if RECOMP_PLAYER_MENU
 namespace {
 // player.sh's path and the actions its menu items run, by item tag.
 std::string g_player_script;
@@ -356,7 +368,7 @@ id NsString(const char* s) {
 #endif
 
 void AddPlayerMenu() {
-#if defined(__APPLE__)
+#if RECOMP_PLAYER_MENU
   static bool done = false;
   if (done) return;
   done = true;

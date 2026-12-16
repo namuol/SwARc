@@ -1,10 +1,18 @@
 #include "runtime/gfx/shader_compile.h"
 
+// Without glslang and SPIRV-Cross (RECOMP_HAVE_SHADER_COMPILER 0: hosts
+// they are not built for, such as tvOS), shaders made at run time fail to
+// compile with an error; the prebuilt fixed-function shaders still work.
+#ifndef RECOMP_HAVE_SHADER_COMPILER
+#define RECOMP_HAVE_SHADER_COMPILER 1
+#endif
+#if RECOMP_HAVE_SHADER_COMPILER
 #include <glslang/Public/ResourceLimits.h>
 #include <glslang/Public/ShaderLang.h>
 #include <glslang/SPIRV/GlslangToSpv.h>
 
 #include <glslang/build_info.h>
+#endif
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -16,13 +24,14 @@
 
 #include "runtime/env.h"
 
-#if defined(__APPLE__)
+#if defined(__APPLE__) && RECOMP_HAVE_SHADER_COMPILER
 #include <spirv_cross/spirv_cross_c.h>
 #include <spirv_cross/spirv_msl.hpp>
 #endif
 
 namespace recomp::gfx {
 
+#if RECOMP_HAVE_SHADER_COMPILER
 bool GlslToSpirv(const std::string& glsl, ShaderStage stage, std::vector<uint32_t>* spirv,
                  std::string* log) {
   static std::once_flag once;
@@ -70,6 +79,18 @@ bool SpirvToMsl(const std::vector<uint32_t>& spirv, std::string* msl, std::strin
   return true;
 }
 #endif
+#else  // !RECOMP_HAVE_SHADER_COMPILER
+bool GlslToSpirv(const std::string&, ShaderStage, std::vector<uint32_t>*, std::string* log) {
+  *log = "this build has no run-time shader compiler (glslang)";
+  return false;
+}
+#if defined(__APPLE__)
+bool SpirvToMsl(const std::vector<uint32_t>&, std::string*, std::string* log) {
+  *log = "this build has no run-time shader compiler (SPIRV-Cross)";
+  return false;
+}
+#endif
+#endif  // RECOMP_HAVE_SHADER_COMPILER
 
 namespace {
 
@@ -79,6 +100,9 @@ namespace {
 constexpr const char* kSettings = "1";
 #define RECOMP_STR2(x) #x
 #define RECOMP_STR(x) RECOMP_STR2(x)
+#if !RECOMP_HAVE_SHADER_COMPILER
+constexpr const char* kCompilers = "none";
+#else
 constexpr const char* kCompilers =
     "glslang " RECOMP_STR(GLSLANG_VERSION_MAJOR) "." RECOMP_STR(GLSLANG_VERSION_MINOR) "." RECOMP_STR(
         GLSLANG_VERSION_PATCH)
@@ -89,6 +113,7 @@ constexpr const char* kCompilers =
         " spirv"
 #endif
     ;
+#endif  // RECOMP_HAVE_SHADER_COMPILER
 constexpr char kMagic[8] = {'S', 'W', 'S', 'H', 'C', 'A', 'C', '1'};
 
 uint64_t Fnv1a(const std::string& s) {
