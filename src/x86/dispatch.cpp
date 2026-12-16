@@ -6,6 +6,9 @@
 // addresses. Anything else is fatal: there is no interpreter fallback
 // (CLAUDE.md).
 
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#endif
 #include <execinfo.h>
 #include <pthread.h>
 #include <sys/mman.h>
@@ -313,6 +316,12 @@ void FaultHandler(int sig, siginfo_t* si, void* uc) {
 // Each host thread running guest code needs its own signal stack: SEH
 // handlers for guest faults run lifted code on it, so it is large. It is
 // unmapped when the thread exits; a thread installs it once.
+// tvOS has no sigaltstack: there the handler runs on the faulting thread's
+// own stack, which serves guest faults alike; only a host stack overflow
+// cannot be reported.
+#if defined(__APPLE__) && TARGET_OS_TV
+void InstallSignalStack() {}
+#else
 namespace {
 constexpr size_t kSignalStackSize = 16u << 20;
 struct SignalStack {
@@ -339,6 +348,7 @@ void InstallSignalStack() {
   if (sigaltstack(&ss, nullptr) != 0) FatalF("sigaltstack failed");
   t_signal_stack.p = p;
 }
+#endif
 
 namespace {
 void InstallFaultHandler() {
