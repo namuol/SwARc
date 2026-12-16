@@ -590,9 +590,9 @@ HLE("user32.dll", LoadImageA, 6) {
   WarnF("LoadImageA: bitmap resource %X not read; returning a handle\n", name);
   return next += 0x10;
 }
-// LoadCursorFromFileA(path): a .cur or .ani file. Like LoadImageA's
-// files, an opaque handle (games that hide the pointer draw their own),
-// and the file must exist.
+// LoadCursorFromFileA(path): a .cur or .ani file. The file must exist; a
+// .cur's image becomes the host pointer's when the game sets the cursor
+// (SetHostCursor), an .ani's is not read (the host's arrow).
 HLE("user32.dll", LoadCursorFromFileA, 1) {
   static std::atomic<uint32_t> next{0x00040000};
   struct stat st;
@@ -601,7 +601,9 @@ HLE("user32.dll", LoadCursorFromFileA, 1) {
     SetLastError(2);  // ERROR_FILE_NOT_FOUND
     return 0;
   }
-  return next += 0x10;
+  uint32_t h = next += 0x10;
+  RememberCursorFile(h, path);
+  return h;
 }
 HLE64("user32.dll", DestroyCursor, 1) { return 1; }
 

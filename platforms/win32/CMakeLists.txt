@@ -58,7 +58,7 @@ if(NOT APPLE)
   target_link_options(recomp_win32 INTERFACE "LINKER:--no-as-needed")
 endif()
 
-if(FFMPEG_FOUND)
+if(TARGET recomp_audio)
   # Miles Sound System (mss32) on the software mixer.
   add_library(recomp_mss32 SHARED src/win32/mss32.cpp)
   target_link_libraries(recomp_mss32 PUBLIC recomp_win32 recomp_audio)
@@ -66,6 +66,8 @@ if(FFMPEG_FOUND)
   # DirectSound 8 (dsound) on the same software mixer.
   add_library(recomp_dsound SHARED src/win32/dsound.cpp)
   target_link_libraries(recomp_dsound PUBLIC recomp_win32 recomp_audio)
+endif()
+if(FFMPEG_FOUND)
 
   # Bink video (binkw32) on ffmpeg; audio through the Miles mixer.
   add_library(recomp_bink SHARED src/win32/binkw32.cpp)

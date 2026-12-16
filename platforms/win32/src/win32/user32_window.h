@@ -80,10 +80,23 @@ void SetPointerRemap(uint32_t hwnd, int shown_l, int shown_t, int shown_w, int s
 
 // The cursor as GetCursorPos reports it, in hwnd's client coordinates.
 void CursorInClient(uint32_t hwnd, int* x, int* y);
+// The cursor as GetCursorPos reports it, in the SDL window's coordinates
+// (where the game's picture shows it); false if no game window has it.
+bool CursorInSdlWindow(SDL_Window* sdl, float* x, float* y);
 // SetCursor's cursor shown as the host pointer's image: one from the EXE's
 // resources (LoadCursorA(hInstance, id): 0x10000 | id) as made from its
-// RT_CURSOR, any other the host's default arrow.
+// RT_CURSOR, one from a .cur file (LoadCursorFromFile) as made from that,
+// any other the host's default arrow.
 void SetHostCursor(uint32_t hcursor);
+// LoadCursorFromFile: the .cur file a cursor handle was made from.
+void RememberCursorFile(uint32_t hcursor, const std::string& host_path);
+// For hosts with no pointer of their own to show (a TV): sink is called
+// with the game's cursor whenever its image or visibility changes, and
+// once when set. image (ARGB, owned by the runtime, kept for the process)
+// is null when the host's arrow stands for it. Called on the thread that
+// changed it.
+using CursorSink = void (*)(SDL_Surface* image, int hot_x, int hot_y, bool visible);
+void SetCursorSink(CursorSink sink);
 
 // SetCursor: whether the game's cursor is none (SetCursor(NULL)), which
 // with a hidden ShowCursor count marks the cursor as hidden (mouse look).
