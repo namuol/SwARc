@@ -660,12 +660,15 @@ uint32_t g_look = 0;         // the window in mouse look, or 0
 
 bool CursorHidden() { return g_cursor_count < 0 || g_cursor_none; }
 
+void TellCursorVisibility();
+
 void ApplyHostCursor() {
   if (!g_sdl_up || Background()) return;
   if (CursorHidden())
     SDL_HideCursor();
   else
     SDL_ShowCursor();
+  TellCursorVisibility();
 }
 
 void EndMouseLook() {
@@ -4965,6 +4968,18 @@ void SetPointerRemap(uint32_t hwnd, int shown_l, int shown_t, int shown_w, int s
     g_pointer_remap[hwnd] = {shown_l, shown_t, shown_w, shown_h, asked_l, asked_t, asked_w, asked_h};
 }
 
+bool CursorInSdlWindow(SDL_Window* sdl, float* x, float* y) {
+  if (!sdl) return false;
+  uint32_t h = HwndForSdl(SDL_GetWindowID(sdl));
+  if (!h) return false;
+  int cx, cy;
+  CursorInClient(h, &cx, &cy);
+  const ClientMap cm = MapToClient(h);
+  *x = cm.x0 + float(cx) / cm.kx;
+  *y = cm.y0 + float(cy) / cm.ky;
+  return true;
+}
+
 void CursorInClient(uint32_t hwnd, int* x, int* y) {
   int32_t sx = g_mouse_x, sy = g_mouse_y;
   hle::SyncedCursorPos(&sx, &sy);
@@ -4978,76 +4993,156 @@ void CursorInClient(uint32_t hwnd, int* x, int* y) {
 
 namespace recomp {
 namespace {
-// A cursor from the EXE's resources (LoadCursorA(hInstance, id) handles,
-// 0x10000 | id) as an SDL colour cursor: the RT_GROUP_CURSOR's first image,
-// an RT_CURSOR (hotspot x, y as WORDs, then a DIB of twice the height: the
-// colour rows, then the 1-bit AND mask, both bottom up, rows padded to 4
-// bytes). 32-bit images use their alpha (the mask when it is all 0), 1/4/8
-// -bit ones their palette with the mask. Null if there is no such resource
-// (system cursors, IDC_*, have none: the host's arrow stands for them).
-SDL_Cursor* ResourceCursor(uint32_t id) {
-  uint32_t grp, grp_size;
-  if (!ExeResource("#12", "#" + std::to_string(id), &grp, &grp_size) || grp_size < 20) return nullptr;
-  if (Rd16(grp + 4) == 0) return nullptr;
-  const uint32_t image_id = Rd16(grp + 6 + 12);  // GRPCURSORDIRENTRY[0].nID
-  uint32_t cur, cur_size;
-  if (!ExeResource("#1", "#" + std::to_string(image_id), &cur, &cur_size) || cur_size < 44)
-    return nullptr;
-  const int hx = Rd16(cur), hy = Rd16(cur + 2);
-  const uint32_t dib = cur + 4;
-  const int32_t w = int32_t(Rd32(dib + 4)), h2 = int32_t(Rd32(dib + 8));
-  const uint32_t bits = Rd16(dib + 14), hsize = Rd32(dib);
+// A cursor image (hotspot x, y, then a DIB of twice the height: the colour
+// rows, then the 1-bit AND mask, both bottom up, rows padded to 4 bytes) as
+// an ARGB surface. 32-bit images use their alpha (the mask when it is all
+// 0), 1/4/8-bit ones their palette with the mask. Null if it is not one.
+SDL_Surface* DecodeCursorDib(const std::vector<uint8_t>& d) {
+  auto u8 = [&](size_t o) -> uint32_t { return o < d.size() ? d[o] : 0; };
+  auto u16 = [&](size_t o) { return u8(o) | u8(o + 1) << 8; };
+  auto u32 = [&](size_t o) { return u16(o) | u16(o + 2) << 16; };
+  if (d.size() < 40) return nullptr;
+  const int32_t w = int32_t(u32(4)), h2 = int32_t(u32(8));
+  const uint32_t bits = u16(14), hsize = u32(0);
   const int h = h2 / 2;
   if (w <= 0 || h <= 0 || w > 256 || h > 256 || (bits != 1 && bits != 4 && bits != 8 && bits != 32))
     return nullptr;
-  uint32_t colors = bits <= 8 ? (Rd32(dib + 32) ? Rd32(dib + 32) : 1u << bits) : 0;
-  const uint32_t palette = dib + hsize;
-  const uint32_t xor_rows = palette + 4 * colors;
-  const uint32_t xor_pitch = ((uint32_t(w) * bits + 31) / 32) * 4;
-  const uint32_t and_rows = xor_rows + xor_pitch * uint32_t(h);
-  const uint32_t and_pitch = ((uint32_t(w) + 31) / 32) * 4;
-  if (and_rows + and_pitch * uint32_t(h) > cur + cur_size) return nullptr;
+  uint32_t colors = bits <= 8 ? (u32(32) ? u32(32) : 1u << bits) : 0;
+  const size_t palette = hsize;
+  const size_t xor_rows = palette + 4 * colors;
+  const size_t xor_pitch = ((uint32_t(w) * bits + 31) / 32) * 4;
+  const size_t and_rows = xor_rows + xor_pitch * uint32_t(h);
+  const size_t and_pitch = ((uint32_t(w) + 31) / 32) * 4;
+  if (and_rows + and_pitch * uint32_t(h) > d.size()) return nullptr;
   SDL_Surface* s = SDL_CreateSurface(w, h, SDL_PIXELFORMAT_ARGB8888);
   if (!s) return nullptr;
   bool any_alpha = false;
   if (bits == 32)
     for (int y = 0; y < h && !any_alpha; y++)
       for (int x = 0; x < w; x++)
-        if (Rd8(xor_rows + uint32_t(y) * xor_pitch + uint32_t(x) * 4 + 3)) { any_alpha = true; break; }
+        if (u8(xor_rows + y * xor_pitch + x * 4 + 3)) { any_alpha = true; break; }
   for (int y = 0; y < h; y++) {
-    const uint32_t src_y = uint32_t(h - 1 - y);  // bottom up
+    const size_t src_y = size_t(h - 1 - y);  // bottom up
     auto* row = reinterpret_cast<uint32_t*>(static_cast<uint8_t*>(s->pixels) + size_t(y) * s->pitch);
     for (int x = 0; x < w; x++) {
-      const bool masked = (Rd8(and_rows + src_y * and_pitch + uint32_t(x) / 8) >> (7 - x % 8)) & 1;
+      const bool masked = (u8(and_rows + src_y * and_pitch + x / 8) >> (7 - x % 8)) & 1;
       uint32_t argb;
       if (bits == 32) {
-        argb = Rd32(xor_rows + src_y * xor_pitch + uint32_t(x) * 4);  // BGRA = ARGB in memory
+        argb = u32(xor_rows + src_y * xor_pitch + x * 4);  // BGRA = ARGB in memory
         if (!any_alpha) argb = (argb & 0xFFFFFFu) | (masked ? 0u : 0xFF000000u);
       } else {
-        uint32_t bitpos = uint32_t(x) * bits;
-        uint32_t idx = (Rd8(xor_rows + src_y * xor_pitch + bitpos / 8) >> (8 - bits - bitpos % 8)) &
+        size_t bitpos = size_t(x) * bits;
+        uint32_t idx = (u8(xor_rows + src_y * xor_pitch + bitpos / 8) >> (8 - bits - bitpos % 8)) &
                        ((1u << bits) - 1);
-        argb = (Rd32(palette + 4 * idx) & 0xFFFFFFu) | (masked ? 0u : 0xFF000000u);
+        argb = (u32(palette + 4 * idx) & 0xFFFFFFu) | (masked ? 0u : 0xFF000000u);
       }
       row[x] = argb;
     }
   }
-  SDL_Cursor* sc = SDL_CreateColorCursor(s, std::clamp(hx, 0, w - 1), std::clamp(hy, 0, h - 1));
-  SDL_DestroySurface(s);
-  return sc;
+  return s;
 }
+
+struct CursorImage {
+  SDL_Surface* image = nullptr;  // null: the host's arrow
+  int hot_x = 0, hot_y = 0;
+  SDL_Cursor* cursor = nullptr;
+};
+
+// A cursor from the EXE's resources (LoadCursorA(hInstance, id) handles,
+// 0x10000 | id): the RT_GROUP_CURSOR's first image, an RT_CURSOR. None if
+// there is no such resource (system cursors, IDC_*, have none: the host's
+// arrow stands for them).
+CursorImage ResourceCursor(uint32_t id) {
+  uint32_t grp, grp_size;
+  if (!ExeResource("#12", "#" + std::to_string(id), &grp, &grp_size) || grp_size < 20) return {};
+  if (Rd16(grp + 4) == 0) return {};
+  const uint32_t image_id = Rd16(grp + 6 + 12);  // GRPCURSORDIRENTRY[0].nID
+  uint32_t cur, cur_size;
+  if (!ExeResource("#1", "#" + std::to_string(image_id), &cur, &cur_size) || cur_size < 44) return {};
+  std::vector<uint8_t> dib(cur_size - 4);
+  for (size_t i = 0; i < dib.size(); i++) dib[i] = uint8_t(Rd8(cur + 4 + uint32_t(i)));
+  CursorImage ci;
+  ci.image = DecodeCursorDib(dib);
+  ci.hot_x = Rd16(cur);
+  ci.hot_y = Rd16(cur + 2);
+  return ci;
+}
+
+// A .cur file (LoadCursorFromFile): an ICONDIR, entries of 16 bytes (the
+// hotspot at 4 and 6, the image's size and offset at 8 and 12), the first
+// image a DIB as in a resource.
+CursorImage FileCursor(const std::string& path) {
+  FILE* f = std::fopen(path.c_str(), "rb");
+  if (!f) return {};
+  std::vector<uint8_t> d;
+  uint8_t buf[4096];
+  for (size_t n; (n = std::fread(buf, 1, sizeof buf, f)) > 0;) d.insert(d.end(), buf, buf + n);
+  std::fclose(f);
+  auto u16 = [&](size_t o) -> uint32_t { return o + 1 < d.size() ? d[o] | d[o + 1] << 8 : 0; };
+  auto u32 = [&](size_t o) { return u16(o) | u16(o + 2) << 16; };
+  if (d.size() < 22 || u16(2) != 2 || u16(4) == 0) return {};
+  const uint32_t size = u32(6 + 8), off = u32(6 + 12);
+  if (off >= d.size() || size > d.size() - off) return {};
+  CursorImage ci;
+  ci.image = DecodeCursorDib(std::vector<uint8_t>(d.begin() + off, d.begin() + off + size));
+  ci.hot_x = int(u16(6 + 4));
+  ci.hot_y = int(u16(6 + 6));
+  return ci;
+}
+
+std::mutex g_cursor_mu;
+std::map<uint32_t, std::string> g_cursor_files;  // LoadCursorFromFile handles
+CursorSink g_cursor_sink = nullptr;
+const CursorImage* g_cursor_shown = nullptr;
+
+void TellCursorSink() {
+  if (!g_cursor_sink) return;
+  const CursorImage* ci = g_cursor_shown;
+  g_cursor_sink(ci ? ci->image : nullptr, ci ? ci->hot_x : 0, ci ? ci->hot_y : 0, !CursorHidden());
+}
+
+// ApplyHostCursor's: the cursor shown or hidden.
+void TellCursorVisibility() {
+  std::lock_guard<std::mutex> l(g_cursor_mu);
+  TellCursorSink();
+}
+
 
 }  // namespace
 
+void RememberCursorFile(uint32_t hcursor, const std::string& host_path) {
+  std::lock_guard<std::mutex> l(g_cursor_mu);
+  g_cursor_files[hcursor] = host_path;
+}
+
+void SetCursorSink(CursorSink sink) {
+  std::lock_guard<std::mutex> l(g_cursor_mu);
+  g_cursor_sink = sink;
+  TellCursorSink();
+}
+
 void SetHostCursor(uint32_t hcursor) {
-  static std::map<uint32_t, SDL_Cursor*> made;  // resource cursors, kept for the process
+  static std::map<uint32_t, CursorImage> made;  // kept for the process
   if (!g_sdl_up || Background()) return;
-  SDL_Cursor* sc = nullptr;
-  if ((hcursor & 0xFFFF0000u) == 0x00010000u) {
-    auto it = made.find(hcursor);
-    sc = it != made.end() ? it->second : (made[hcursor] = ResourceCursor(hcursor & 0xFFFF));
+  std::lock_guard<std::mutex> l(g_cursor_mu);
+  auto it = made.find(hcursor);
+  if (it == made.end()) {
+    CursorImage ci;
+    if ((hcursor & 0xFFFF0000u) == 0x00010000u) {
+      ci = ResourceCursor(hcursor & 0xFFFF);
+    } else if (auto f = g_cursor_files.find(hcursor); f != g_cursor_files.end()) {
+      ci = FileCursor(f->second);
+    }
+    if (ci.image) {
+      ci.hot_x = std::clamp(ci.hot_x, 0, ci.image->w - 1);
+      ci.hot_y = std::clamp(ci.hot_y, 0, ci.image->h - 1);
+      ci.cursor = SDL_CreateColorCursor(ci.image, ci.hot_x, ci.hot_y);
+    }
+    it = made.emplace(hcursor, ci).first;
   }
-  SDL_SetCursor(sc ? sc : SDL_GetDefaultCursor());
+  g_cursor_shown = hcursor ? &it->second : nullptr;
+  SDL_SetCursor(it->second.cursor ? it->second.cursor : SDL_GetDefaultCursor());
+  TellCursorSink();
 }
 
 }  // namespace recomp
