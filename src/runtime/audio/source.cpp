@@ -4,8 +4,8 @@
 #include <cstring>
 
 // Without ffmpeg (RECOMP_HAVE_FFMPEG 0: hosts it is not built for, such as
-// tvOS), WAV and raw PCM still play; MP3 and other media files fail to
-// open with an error, as a missing file would.
+// tvOS and iOS), WAV and raw PCM still play; MP3 and other media files
+// fail to open with an error, as a missing file would.
 #ifndef RECOMP_HAVE_FFMPEG
 #define RECOMP_HAVE_FFMPEG 1
 #endif

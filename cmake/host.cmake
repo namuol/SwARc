@@ -3,15 +3,15 @@
 
 include(FetchContent)
 
-# tvOS: ffmpeg, FreeType, glslang, SPIRV-Cross and LLVM are not built for
-# it, so they are left out and their users fall back: no MP3 or media
-# files (audio/source.cpp), no shaders compiled at run time
-# (gfx/shader_compile.cpp), no demangled names. Build only the game's own
-# target there: libraries that need one of them outright do not build.
-if(CMAKE_SYSTEM_NAME STREQUAL "tvOS")
-  set(RECOMP_HOST_TVOS ON)
+# iOS (iPadOS) and tvOS: ffmpeg, FreeType, glslang, SPIRV-Cross and LLVM
+# are not built for them, so they are left out and their users fall back:
+# no MP3 or media files (audio/source.cpp), no shaders compiled at run
+# time (gfx/shader_compile.cpp), no demangled names. Build only the game's
+# own target there: libraries that need one of them outright do not build.
+if(CMAKE_SYSTEM_NAME STREQUAL "tvOS" OR CMAKE_SYSTEM_NAME STREQUAL "iOS")
+  set(RECOMP_HOST_UIKIT ON)
 else()
-  set(RECOMP_HOST_TVOS OFF)
+  set(RECOMP_HOST_UIKIT OFF)
 endif()
 
 find_package(SDL3 3.4 REQUIRED CONFIG)  # SDL_GPUVulkanOptions
@@ -19,13 +19,13 @@ find_package(Threads REQUIRED)
 find_package(PkgConfig REQUIRED)
 # ffmpeg (LGPL, linked dynamically): MP3 for Miles streams, Bink and
 # console movies.
-if(NOT RECOMP_HOST_TVOS)
+if(NOT RECOMP_HOST_UIKIT)
   pkg_check_modules(FFMPEG IMPORTED_TARGET
     libavformat libavcodec libavutil libswscale)
 endif()
 # FreeType (FTL, linked dynamically): the font engine of consoles whose
 # font libraries are built on it (the PS4's libSceFontFt).
-if(NOT RECOMP_HOST_TVOS)
+if(NOT RECOMP_HOST_UIKIT)
   find_package(Freetype REQUIRED)
 endif()
 if(APPLE)
@@ -74,14 +74,14 @@ target_compile_features(recomp_gfx PUBLIC cxx_std_20)
 # Shaders translated at run time (Direct3D 9) are compiled then: glslang
 # to SPIR-V, and SPIRV-Cross to MSL on macOS (gfx/shader_compile.cpp).
 target_link_libraries(recomp_gfx PUBLIC SDL3::SDL3 recomp_hlsl PRIVATE recomp_log)
-if(RECOMP_HOST_TVOS)
+if(RECOMP_HOST_UIKIT)
   target_compile_definitions(recomp_gfx PRIVATE RECOMP_HAVE_SHADER_COMPILER=0)
 else()
   find_package(glslang CONFIG REQUIRED)
   target_link_libraries(recomp_gfx PRIVATE
     glslang::glslang glslang::SPIRV glslang::glslang-default-resource-limits)
 endif()
-if(APPLE AND NOT RECOMP_HOST_TVOS)
+if(APPLE AND NOT RECOMP_HOST_UIKIT)
   # SPIRV-Cross's per-module configs do not find their dependencies.
   find_package(spirv_cross_core CONFIG REQUIRED)
   find_package(spirv_cross_glsl CONFIG REQUIRED)
@@ -176,7 +176,7 @@ if(RECOMP_UI)
     TARGET_DIRECTORY recomp_ui PROPERTIES COMPILE_OPTIONS "-O2")
 endif()
 
-if(FFMPEG_FOUND OR RECOMP_HOST_TVOS)
+if(FFMPEG_FOUND OR RECOMP_HOST_UIKIT)
   # The software mixer, its sources, the EAX model and the reverb; no HLE
   # in it.
   add_library(recomp_audio SHARED
@@ -207,7 +207,7 @@ endif()
 
 # LLVM's demanglers (llvm/Demangle/Demangle.h), static.
 add_library(recomp_demangle INTERFACE)
-if(NOT RECOMP_HOST_TVOS)
+if(NOT RECOMP_HOST_UIKIT)
   find_library(RECOMP_LLVM_DEMANGLE libLLVMDemangle.a
     PATHS "${RECOMP_LLVM_ROOT}/lib64" "${RECOMP_LLVM_ROOT}/lib" NO_DEFAULT_PATH REQUIRED)
   target_link_libraries(recomp_demangle INTERFACE "${RECOMP_LLVM_DEMANGLE}")

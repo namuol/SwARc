@@ -1,8 +1,9 @@
 #include "runtime/gfx/shader_compile.h"
 
 // Without glslang and SPIRV-Cross (RECOMP_HAVE_SHADER_COMPILER 0: hosts
-// they are not built for, such as tvOS), shaders made at run time fail to
-// compile with an error; the prebuilt fixed-function shaders still work.
+// they are not built for, such as tvOS and iOS), shaders made at run time
+// fail to compile with an error; the prebuilt fixed-function shaders still
+// work.
 #ifndef RECOMP_HAVE_SHADER_COMPILER
 #define RECOMP_HAVE_SHADER_COMPILER 1
 #endif
