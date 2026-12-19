@@ -26,6 +26,10 @@ constexpr uint32_t kExceptionNoncontinuable = 0x1;
 constexpr uint32_t kExceptionUnwinding = 0x2;
 constexpr uint32_t kExceptionExitUnwind = 0x4;
 constexpr uint32_t kEnd = 0xFFFFFFFF;
+// The handler of the record Windows puts on top of the SEH chain while it
+// calls a frame's handler (its nested-exception record). It is never
+// called here: the walks below skip records with it.
+constexpr uint32_t kNestedRecordHandler = 0xFFFFFFFE;
 
 // EXCEPTION_DISPOSITION
 constexpr uint32_t kContinueExecution = 0, kContinueSearch = 1;
@@ -131,15 +135,27 @@ bool DispatchException(Ctx& c, uint32_t code, uint32_t flags, uint32_t nparams,
     for (auto [h, handler] : veh)
       if (int32_t(CallGuest(c, handler, {ptrs})) == -1) return resume(handler);
   }
+  // While a handler runs, a record of the dispatcher's own is on top of
+  // the chain, as on Windows: the MSVC CRT relies on it. When a C++ catch
+  // is found, its _UnwindNestedFrames saves the chain's head, unwinds to
+  // the catching frame and links the saved head back on top of it; with
+  // no record of the dispatcher's, the saved head would be the catching
+  // frame's own, linked to itself. _JumpToContinuation then pops it.
+  const uint32_t nested = c.esp;  // below rec's EXCEPTION_POINTERS
   for (uint32_t reg = Rd32(teb); reg != kEnd && reg; reg = Rd32(reg)) {
     if (reg < CurrentThread()->stack_lo || reg >= CurrentThread()->stack_hi)
       FatalF("corrupt SEH chain: record %08X outside the stack", reg);
     uint32_t handler = Rd32(reg + 4);
+    if (handler == kNestedRecordHandler) continue;
     // The record's next two dwords are the MSVC frame's scope table and
     // try level (meaningful for its _except_handler3/4 frames only).
     RECOMP_TRACE("    record %08X: handler %08X, scope table %08X, try level %08X\n", reg,
                  handler, Rd32(reg + 8), Rd32(reg + 12));
+    Wr32(nested, Rd32(teb));
+    Wr32(nested + 4, kNestedRecordHandler);
+    Wr32(teb, nested);
     uint32_t disp = CallGuest(c, handler, {rec, reg, ctx, 0});
+    Wr32(teb, Rd32(nested));  // pops it (its next, as the handler left it)
     if (disp == kContinueExecution) return resume(handler);
     if (disp != kContinueSearch)
       WarnF("SEH handler %08X returned disposition %u; continuing search\n",
@@ -205,7 +221,7 @@ HLE("kernel32.dll", RtlUnwind, 4) {
   for (uint32_t reg = Rd32(teb); reg != kEnd && reg && reg != target;
        reg = Rd32(teb)) {
     uint32_t handler = Rd32(reg + 4);
-    CallGuest(c, handler, {rec, reg, ctx, 0});
+    if (handler != kNestedRecordHandler) CallGuest(c, handler, {rec, reg, ctx, 0});
     Wr32(teb, Rd32(reg));  // pop the frame
   }
   c.esp = saved_esp;
