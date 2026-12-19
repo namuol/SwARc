@@ -159,6 +159,20 @@ struct Queue {
   uint32_t quit_code = 0;
 };
 
+// Shift and Control as of the last key message taken from a queue, as
+// Windows keeps a thread's key state in step with the messages it takes:
+// TranslateMessage reads these, not the keys' state now, so a key whose
+// press and release are both queued before the game gets to the letter
+// pressed with it (an on-screen keyboard's shifted letter) still shifts it.
+bool g_msg_shift = false, g_msg_ctrl = false;
+
+void FollowKeyMessage(const Msg& m) {
+  const bool down = m.msg == WM_KEYDOWN || m.msg == WM_SYSKEYDOWN;
+  if (!down && m.msg != WM_KEYUP && m.msg != WM_SYSKEYUP) return;
+  if (m.wparam == 0x10) g_msg_shift = down;
+  if (m.wparam == 0x11) g_msg_ctrl = down;
+}
+
 // SetTimer: WM_TIMER is not queued but synthesised when the owning
 // thread's queue has nothing else for the caller, as on Windows.
 struct Timer {
@@ -756,6 +770,7 @@ void HandleSdlEvent(const SDL_Event& e) {
       if (uint32_t h = HwndForSdl(e.window.windowID)) {
         // Release keys so nothing stays stuck while we're away.
         for (int vk = 0; vk < 256; vk++) g_key_down[vk] = 0;
+        g_msg_shift = g_msg_ctrl = false;
         ActivateApp(h, false);
       }
       break;
@@ -990,7 +1005,10 @@ bool TakeMessage(uint32_t hwnd, uint32_t lo, uint32_t hi, bool remove, Msg* out)
   for (auto it = q.msgs.begin(); it != q.msgs.end(); ++it)
     if (Matches(*it, hwnd, lo, hi)) {
       *out = *it;
-      if (remove) q.msgs.erase(it);
+      if (remove) {
+        FollowKeyMessage(*it);
+        q.msgs.erase(it);
+      }
       return true;
     }
   if (q.quit) {
@@ -3142,8 +3160,8 @@ HLE64("user32.dll", TranslateMessage, 1) {
   const Msg m = GetMsg(Arg(c, 0));
   uint32_t msg = m.msg, vk = uint32_t(m.wparam);
   if (msg != WM_KEYDOWN && msg != WM_SYSKEYDOWN) return 0;
-  bool shift = g_key_down[0x10], caps = g_key_toggled[0x14];
-  bool ctrl = g_key_down[0x11];
+  bool shift = g_msg_shift, caps = g_key_toggled[0x14];
+  bool ctrl = g_msg_ctrl;
   uint32_t ch = 0;
   if (vk >= 'A' && vk <= 'Z') {
     ch = (shift != caps) ? vk : vk + 32;
