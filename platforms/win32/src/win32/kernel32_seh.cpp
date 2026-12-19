@@ -170,12 +170,23 @@ HLE64("kernel32.dll", RaiseException, 4) {
 
 // RtlUnwind(TargetFrame, TargetIp, ExceptionRecord, ReturnValue): calls the
 // handlers of every frame above TargetFrame with the unwinding flag and
-// pops them. The CRT always passes its own return address as TargetIp, so
-// "continue at TargetIp" is a plain return here.
+// pops them. The CRT always passes its own return address as TargetIp, or
+// the address just past nops that follow the call (the MSVC 8+ CRT's
+// _UnwindNestedFrames, used when a C++ catch is reached through nested
+// frames, has a nop there), so "continue at TargetIp" is a plain return.
+namespace {
+bool OnlyNopsBetween(uint32_t from, uint32_t to) {
+  if (to < from || to - from > 16) return false;
+  for (uint32_t a = from; a < to; a++)
+    if (Rd8(a) != 0x90) return false;
+  return true;
+}
+}  // namespace
+
 HLE("kernel32.dll", RtlUnwind, 4) {
   uint32_t target = Arg(c, 0), target_ip = Arg(c, 1), exc = Arg(c, 2),
            retval = Arg(c, 3);
-  if (target_ip && target_ip != Rd32(c.esp))
+  if (target_ip && !OnlyNopsBetween(Rd32(c.esp), target_ip))
     FatalF("RtlUnwind to %08X, not its return address %08X: unsupported",
            target_ip, Rd32(c.esp));
   uint32_t teb = uint32_t(c.fs_base);
