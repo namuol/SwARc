@@ -4047,8 +4047,17 @@ void Emitter::EmitFunction(const Function& f, std::string* out,
       }
     }
   }
+  // A resume site in this function leaves this activation: it has set ebp
+  // to the target frame's first (the MSVC CRT's _JumpToContinuation writes
+  // fs:[0] too, so it has a catch), so its own GuestResume must not be
+  // taken for one into this frame.
+  std::string own_sites;
+  if (resumable && !p_.x64)
+    for (const auto& [va, insn] : f.insns)
+      if (p_.resume_sites.count(va))
+        own_sites += Fmt("    if (r.from == 0x%llXu) throw;  // left this activation\n", U(va));
   if (resumable)
-    o += std::string("  } catch (const ::recomp::GuestResume& r) {\n") +
+    o += std::string("  } catch (const ::recomp::GuestResume& r) {\n") + own_sites +
          (!p_.x64 ? "    if (r.ebp != ebp) throw;  // another activation's frame\n"
           : eh == p_.eh_frames.end() ? "    if (r.ebp != SJ) throw;  // another activation's frame\n"
           : sj ? "    if (r.ebp != EF && r.ebp != SJ) throw;  // another activation's frame\n"
